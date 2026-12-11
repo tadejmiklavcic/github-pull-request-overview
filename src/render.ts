@@ -1,0 +1,12 @@
+import type { Pull, Report } from './scanner.js';
+export function status(p: Pull): string {
+  return p.has_changes_requested ? 'Changes Requested' : p.has_unresolved_feedback ? 'Waiting For Feedback' : p.has_min_approvals ? 'Ready' : 'Waiting';
+}
+const escape = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+export function render(report: Report, format: string): string {
+  if (format === 'json') return JSON.stringify(report, null, 2);
+  if (format === 'markdown') return ['# GitHub PR report', '', `Minimum approvals: ${report.minimum_approvals}`, '',
+    ...report.groups.flatMap(g => [`## ${g.ticket}`, ...g.pull_requests.map(p => `- [${status(p)}] ${p.repo}#${p.number}: ${p.title} (${p.approvals}/${report.minimum_approvals} approvals: ${p.approving_reviewers.join(', ') || 'none'}; changes requested by: ${p.change_request_reviewers.join(', ') || 'none'}; unresolved comments by: ${p.unresolved_feedback_reviewers.join(', ') || 'none'}) - ${p.url}`), '']),
+    ...report.errors.map(e => `- Error ${e.repo}: ${e.error}`)].join('\n');
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PR Report</title><style>body{font:14px system-ui;margin:24px;color:#24292f}table{border-collapse:collapse;width:100%}td,th{padding:12px;text-align:left;border-bottom:1px solid #ddd}a{color:#0969a5}.table{overflow:auto}h2{font-size:18px}</style><h1>GitHub PR Report</h1><p>Required approvals: ${report.minimum_approvals}</p>${report.groups.length ? report.groups.map(g => `<section><h2>${escape(g.ticket)}</h2><div class="table"><table><thead><tr><th>Status</th><th>PR</th><th>Approvals</th><th>Approvers</th><th>Changes requested by</th><th>Unresolved comments by</th></tr></thead><tbody>${g.pull_requests.map(p => `<tr><td>${escape(status(p))}</td><td><a href="${/^https:\/\/github\.com\//.test(p.url) ? escape(p.url) : '#'}" target="_blank" rel="noopener noreferrer">${escape(p.repo)}#${p.number}: ${escape(p.title)}</a></td><td>${p.approvals}/${report.minimum_approvals}</td><td>${escape(p.approving_reviewers.join(', '))}</td><td>${escape(p.change_request_reviewers.join(', '))}</td><td>${escape(p.unresolved_feedback_reviewers.join(', '))}</td></tr>`).join('')}</tbody></table></div></section>`).join('') : '<p>No matching pull requests.</p>'}${report.errors.map(e => `<p>${escape(e.repo)}: ${escape(e.error)}</p>`).join('')}</html>`;
+}

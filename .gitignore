@@ -1,3 +1,7 @@
 pr-report.html
 my-review-prs.html
 my-pending-prs.html
+node_modules/
+dist/
+app.log
+app.pid

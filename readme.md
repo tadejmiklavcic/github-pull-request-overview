@@ -1,5 +1,17 @@
 # PR Report Script
 
+The app and scanner are written in TypeScript. Python is no longer required.
+Install dependencies once and start the web app:
+
+```bash
+npm install
+npm start
+```
+
+Open http://127.0.0.1:3080. Restart an already running server to load the conversion.
+Existing `./viewPr.sh` commands still work through a shell launcher. See
+[MIGRATION.md](MIGRATION.md) for implementation and development details.
+
 `viewPr.sh` scans the configured GitHub repositories, checks pull request approvals, groups PRs by ticket, and can generate a clickable HTML report.
 
 Tickets are detected in PR titles, PR bodies, branch names, and commit messages. Supported ticket format:

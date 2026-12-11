@@ -1,7 +1,14 @@
 {
   "name": "github-pull-request-overview",
   "private": true,
-  "version": "1.0.0",
-  "scripts": { "start": "node server.mjs" },
-  "engines": { "node": ">=18" }
+  "version": "2.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "start": "npm run build && node dist/server.js",
+    "report": "npm run build --silent && node dist/cli.js",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "engines": { "node": ">=18.14" },
+  "devDependencies": { "@types/node": "^22.0.0", "typescript": "^5.7.0" }
 }
