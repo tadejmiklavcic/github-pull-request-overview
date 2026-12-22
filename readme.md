@@ -1,5 +1,33 @@
 # PR Report Script
 
+## Web UI
+
+The local dashboard uses React, TypeScript, and official shadcn/ui components.
+Run `npm install` once, then `npm start` and open http://127.0.0.1:3080.
+Restart the server after UI changes; the build bundles all UI assets locally.
+The app does not load component code from a CDN at runtime.
+
+Select a scan view and use **Scan repositories** for the full repository list.
+**Refresh listed repos** rechecks only repos in the last results with the
+previous scan's filter and login. Status tabs and search filter the results
+without another GitHub request. Expand **Scan activity** to see progress.
+
+**My PRs** shows all your open PRs from scanned repositories, including PRs with
+2 or more approvals, grouped by ticket across repositories. It is collected
+separately so approved PRs remain visible there even with **Needs my review**
+selected. Other tabs keep their approval rules. **Refresh listed repos** also
+includes repositories appearing only in **My PRs**. The CLI's
+`--my-prs-pending-approval` option still shows only PRs below the approval threshold.
+
+Results appear during scanning as each matching PR is fetched. The page checks
+for updates about once a second, so you can open PRs and use search while the
+remaining repositories are still being scanned. Starting a new scan clears the
+old results; completed PRs stay visible if a later repository reports an error.
+
+Component sources are in `web/components/ui`, the dashboard is in `web/main.tsx`,
+and theme tokens are in `web/styles.css`. `components.json` contains the
+shadcn configuration. Component documentation: https://ui.shadcn.com/docs.
+
 The app and scanner are written in TypeScript. Python is no longer required.
 Install dependencies once and start the web app:
 

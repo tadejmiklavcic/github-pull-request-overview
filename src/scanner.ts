@@ -8,6 +8,9 @@ export interface Options {
   repos?: string[]; state?: 'open' | 'closed' | 'all'; minApprovals?: number;
   mode?: Mode; login?: string; noGh?: boolean; failFast?: boolean;
   progress?: (message: string) => void;
+  onResults?: (report: Report) => void;
+  resolveViewer?: boolean;
+  includeOwnPrs?: boolean;
 }
 interface Review { id?: number; user: { login: string } | null; state: string }
 interface RawPull { number: number; title: string; body: string | null; html_url: string; user: { login: string }; state: string; head: { ref: string } }
@@ -20,7 +23,8 @@ export interface Pull {
   approvals: number; has_min_approvals: boolean; has_changes_requested: boolean; has_unresolved_feedback: boolean;
   approving_reviewers: string[]; change_request_reviewers: string[]; reviewers: string[]; unresolved_feedback_reviewers: string[];
 }
-export interface Report { minimum_approvals: number; errors: { repo: string; error: string }[]; groups: { ticket: string; pull_requests: Pull[] }[] }
+export interface TicketGroup { ticket: string; pull_requests: Pull[] }
+export interface Report { minimum_approvals: number; viewer_login?: string; errors: { repo: string; error: string }[]; groups: TicketGroup[]; my_groups?: TicketGroup[] }
 export interface Client {
   get<T>(path: string, params?: Record<string, string | number>): Promise<T>;
   pages<T>(path: string, params?: Record<string, string | number>): Promise<T[]>;
@@ -128,18 +132,31 @@ export async function scan(options: Options = {}, suppliedClient?: Client): Prom
   const client = suppliedClient || await GitHubClient.create(options.noGh);
   const mode = options.mode || 'all', minimum = options.minApprovals ?? 2, log = options.progress || (() => {});
   let login = options.login || '';
-  if ((mode === 'mine' || mode === 'review') && !login) login = (await client.get<{ login: string }>('/user')).login;
-  if ((mode === 'mine' || mode === 'review') && !login) throw new Error('Cannot determine GitHub login.');
+  if ((mode === 'mine' || mode === 'review' || options.resolveViewer || options.includeOwnPrs) && !login) login = (await client.get<{ login: string }>('/user')).login;
+  if ((mode === 'mine' || mode === 'review' || options.resolveViewer || options.includeOwnPrs) && !login) throw new Error('Cannot determine GitHub login.');
   const repos = [...new Set((options.repos?.length ? options.repos : DEFAULT_REPOS).map(normalizeRepo))];
   const report: Report = { minimum_approvals: minimum, groups: [], errors: [] };
   const groups = new Map<string, Pull[]>(); log(`Loaded ${repos.length} repositories.`);
+  const myGroups = new Map<string, Pull[]>();
+  const sortedGroups = (source: Map<string, Pull[]>): TicketGroup[] => [...source]
+    .sort(([a], [b]) => ticketSort(a, b))
+    .map(([ticket, pulls]) => ({ ticket, pull_requests: [...pulls].sort((a, b) => a.repo.localeCompare(b.repo) || a.number - b.number) }));
+  const snapshot = (): Report => ({
+    minimum_approvals: minimum,
+    ...(login ? { viewer_login: login } : {}),
+    errors: report.errors.map(error => ({ ...error })),
+    groups: sortedGroups(groups),
+    ...(options.includeOwnPrs ? { my_groups: sortedGroups(myGroups) } : {}),
+  });
+  options.onResults?.(snapshot());
   for (const [index, repo] of repos.entries()) {
     log(`[${index + 1}/${repos.length}] scanning ${repo}...`);
     try {
       const pulls = await client.pages<RawPull>(`/repos/${repo}/pulls`, { state: options.state || 'open' });
-      const pending: { pull: Pull; tickets: string[] }[] = [];
+      let matchingCount = 0;
       for (const raw of pulls) {
-        if (mode === 'mine' && raw.user.login.toLowerCase() !== login.toLowerCase()) continue;
+        const own = raw.user.login.toLowerCase() === login.toLowerCase();
+        if (mode === 'mine' && !own) continue;
         const states = [...reviewStates(await client.pages<Review>(`/repos/${repo}/pulls/${raw.number}/reviews`)).values()];
         const approvers = states.filter(s => s.state === 'APPROVED').map(s => s.login).sort();
         const changes = states.filter(s => s.state === 'CHANGES_REQUESTED').map(s => s.login).sort();
@@ -147,25 +164,35 @@ export async function scan(options: Options = {}, suppliedClient?: Client): Prom
           approvals: approvers.length, has_min_approvals: approvers.length >= minimum, has_changes_requested: !!changes.length,
           has_unresolved_feedback: false, approving_reviewers: approvers, change_request_reviewers: changes,
           reviewers: states.map(s => s.login).sort(), unresolved_feedback_reviewers: [] };
-        if (!matches(pull, mode, login, minimum)) continue;
+        const includeMine = options.includeOwnPrs && own;
+        const includeMain = matches(pull, mode, login, minimum) || (mode === 'mine' && includeMine);
+        if (!includeMain && !includeMine) continue;
         if (mode === 'review') {
           pull.unresolved_feedback_reviewers = await unresolvedFeedback(client, repo, raw.number, login);
           pull.has_unresolved_feedback = !!pull.unresolved_feedback_reviewers.length;
         }
         const commits = await client.pages<Commit>(`/repos/${repo}/pulls/${raw.number}/commits`);
-        pending.push({ pull, tickets: tickets(raw.title, raw.body || '', raw.head.ref, ...commits.map(c => c.commit.message)) });
+        const foundTickets = tickets(raw.title, raw.body || '', raw.head.ref, ...commits.map(c => c.commit.message));
+        for (const ticket of foundTickets.length ? foundTickets : ['NO-TICKET']) {
+          if (includeMain) {
+            const group = groups.get(ticket) || []; group.push(pull); groups.set(ticket, group);
+          }
+          if (includeMine) {
+            const group = myGroups.get(ticket) || []; group.push(pull); myGroups.set(ticket, group);
+          }
+        }
+        if (includeMain) matchingCount++;
+        options.onResults?.(snapshot());
       }
-      for (const item of pending) for (const ticket of item.tickets.length ? item.tickets : ['NO-TICKET']) {
-        const group = groups.get(ticket) || []; group.push(item.pull); groups.set(ticket, group);
-      }
-      log(`[${index + 1}/${repos.length}] done ${repo}: ${pending.length} matching PRs.`);
+      log(`[${index + 1}/${repos.length}] done ${repo}: ${matchingCount} matching PRs.`);
     } catch (error) {
       if (options.failFast) throw error;
       const message = error instanceof Error ? error.message : String(error);
       report.errors.push({ repo, error: message }); log(`Error ${repo}: ${message}`);
+      options.onResults?.(snapshot());
     }
   }
-  report.groups = [...groups].sort(([a], [b]) => ticketSort(a, b)).map(([ticket, pull_requests]) => ({ ticket, pull_requests: pull_requests.sort((a, b) => a.repo.localeCompare(b.repo) || a.number - b.number) }));
-  log(`Finished: ${report.groups.length} groups, ${report.errors.length} repository errors.`);
-  return report;
+  const result = snapshot();
+  log(`Finished: ${result.groups.length} groups, ${result.errors.length} repository errors.`);
+  return result;
 }
